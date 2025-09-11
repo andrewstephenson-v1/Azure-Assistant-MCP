@@ -3,6 +3,10 @@ Azure-Assistant-MCP
 
 Minimal, fast MCP server for exploring Azure using Azure Resource Graph (ARG). It generates and runs KQL to answer questions about your Azure environment(s), with clear, explicit scoping and optional management group coverage.
 
+Disclaimer
+----------
+Use this project at your own risk. It is provided "as is" without warranties or guarantees of any kind. You are solely responsible for how you use it, including configuration, access control, and compliance with your organization’s policies. The author and contributors are not liable for any damages, data loss, security incidents, costs, or policy violations that result from using this software. No employer or organization is implied to endorse or support this project.
+
 Why this exists
 ---------------
 - Make it trivial to inspect and run ARG KQL directly.
