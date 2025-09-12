@@ -12,6 +12,19 @@ from dotenv import load_dotenv
 from .config import AzureConfig
 from .arg import execute_kql
 from .nl2kql import generate_kql
+from .kql_loader import load_kql_template
+from .queries import (
+    list_subscriptions_kql,
+    list_resource_groups_kql,
+    untagged_resource_groups_kql,
+    advisor_recommendations_kql,
+    health_advisories_kql,
+    policy_noncompliant_kql,
+    resource_changes_recent_kql,
+    resource_container_changes_recent_kql,
+    manual_changes_kql,
+    vm_count_kql,
+)
 
 
 server = Server("azure-assistant-mcp")
@@ -119,6 +132,22 @@ async def list_tools() -> List[types.Tool]:
                     "top": {"type": "integer", "description": "Max rows to return (default: 100)", "default": 100}
                 },
                 "required": ["kql_query"],
+            },
+        ),
+        types.Tool(
+            name="run-kql-template",
+            description="Execute a KQL template from kql/ by name, with optional {{param}} replacements.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "template_name": {"type": "string", "description": "Template filename without extension (looks for .md or .kql in kql folder)"},
+                    "params": {"type": "object", "description": "Optional key/value replacements for {{key}} placeholders in the template"},
+                    "tenant_name": {"type": "string", "description": "Optional configured tenant name"},
+                    "subscription_ids": {"type": "array", "items": {"type": "string"}, "description": "Optional explicit subscription IDs"},
+                    "use_all_subscriptions": {"type": "boolean", "description": "If no subscriptions are provided, attempt to auto-discover all accessible subscriptions (default: true)", "default": True},
+                    "top": {"type": "integer", "description": "Max rows to return (default: 100)", "default": 100}
+                },
+                "required": ["template_name"],
             },
         ),
         types.Tool(
@@ -292,6 +321,69 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
         ]
         return [types.TextContent(type="text", text="\n".join(body))]
 
+    if name == "run-kql-template":
+        tenant_name = arguments.get("tenant_name")
+        subs = arguments.get("subscription_ids")
+        use_all = bool(arguments.get("use_all_subscriptions", True))
+        top = int(arguments.get("top", 100))
+        template_name = arguments.get("template_name")
+        params: Dict[str, Any] = arguments.get("params") or {}
+        if not template_name:
+            return [types.TextContent(type="text", text="Error: template_name is required")]
+
+        kql = load_kql_template(template_name)
+        if not kql:
+            return [types.TextContent(type="text", text=f"Error: template '{template_name}' not found in kql templates.")]
+
+        # Simple {{key}} replacement
+        try:
+            for k, v in params.items():
+                kql = kql.replace(f"{{{{{k}}}}}", str(v))
+        except Exception:
+            pass
+
+        # Auto-guess tenant if not provided (best effort: look for tenant-like strings is skipped here)
+        cred, default_subs = AZURE_CONFIG.get_credentials(tenant_name)
+        mg = AZURE_CONFIG.get_management_group_id(tenant_name)
+        if subs:
+            pass
+        elif use_all and mg:
+            subs = []  # force MG usage below
+        elif use_all:
+            discovered = _enumerate_subscriptions_for_credential(cred)
+            subs = discovered or default_subs
+        else:
+            subs = default_subs
+        if not subs and not (use_all and mg):
+            return [types.TextContent(type="text", text=(
+                "Error: No subscriptions available; provide subscription_ids, set default_subscription_id in config, "
+                "or ensure subscription discovery is possible (azure-mgmt-subscription installed and SP has access)."
+            ))]
+
+        if use_all and mg and not subs:
+            result = execute_kql(cred, None, kql, top=top, management_groups=[mg])
+        else:
+            result = execute_kql(cred, subs, kql, top=top)
+        if result["status"] != "success":
+            return [types.TextContent(type="text", text=f"ARG query failed: {result.get('error','unknown error')}")]
+
+        rows = result["results"]
+        scope_line = (
+            f"Scope: managementGroup={mg}" if (use_all and mg and not subs) else f"Subscriptions used: {len(subs)}"
+        )
+        body = [
+            f"KQL Template: {template_name}",
+            f"Rows: {result['result_count']}",
+            f"Tenant: {tenant_name or AZURE_CONFIG.get_default_tenant().get('name')}",
+            scope_line,
+            "",
+            _format_rows(rows),
+            "",
+            "KQL:",
+            kql[:1000],
+        ]
+        return [types.TextContent(type="text", text="\n".join(body))]
+
     if name == "arg-tables":
         overview = [
             "Azure Resource Graph Tables",
@@ -313,104 +405,21 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
             examples.extend([title, "KQL:", kql, ""])  # blank line after each
 
         if not topic or topic in ("subscriptions", "subs"):
-            add(
-                "List subscriptions",
-                (
-                    "resourcecontainers\n"
-                    "| where type =~ 'microsoft.resources/subscriptions'\n"
-                    "| project name, subscriptionId\n"
-                    "| order by name asc"
-                ),
-            )
+            add("List subscriptions", list_subscriptions_kql())
         if not topic or topic in ("resourcegroups", "resource groups", "rg", "tags"):
-            add(
-                "Resource groups without tags",
-                (
-                    "resourcecontainers\n"
-                    "| where type =~ 'microsoft.resources/subscriptions/resourcegroups'\n"
-                    "| where isnull(tags) or bag_length(tags) == 0\n"
-                    "| project name, subscriptionId, location\n"
-                    "| order by name asc"
-                ),
-            )
-            add(
-                "List resource groups",
-                (
-                    "resourcecontainers\n"
-                    "| where type =~ 'microsoft.resources/subscriptions/resourcegroups'\n"
-                    "| project name, subscriptionId, location\n"
-                    "| order by name asc\n"
-                    "| limit 50"
-                ),
-            )
+            add("Resource groups without tags", untagged_resource_groups_kql())
+            add("List resource groups", list_resource_groups_kql(limit=50))
         if not topic or topic in ("changes", "resourcechanges"):
-            add(
-                "Manual changes (last 30d) — filterable by RG",
-                (
-                    "resourcechanges\n"
-                    "| extend operationTime = todatetime(properties.changeAttributes.timestamp)\n"
-                    "| where operationTime > ago(30d)\n"
-                    "| extend changedBy = tostring(properties.changeAttributes.changedBy)\n"
-                    "| extend operation = tostring(properties.changeAttributes.operation)\n"
-                    "| extend resourceId = tostring(properties.targetResourceId)\n"
-                    "| extend resourceGroup = tolower(extract('/resourceGroups/([^/]+)/', 1, resourceId))\n"
-                    "// Optional: restrict to specific resource groups\n"
-                    "// | where resourceGroup in~ ('rg-a','rg-b')\n"
-                    "| where operation !in ('Microsoft.Compute/virtualMachines/restart/action', 'Microsoft.Compute/virtualMachines/start/action', 'Microsoft.Compute/virtualMachines/deallocate/action')\n"
-                    "| where changedBy contains '@'\n"
-                    "| project operationTime, resourceId, properties.targetResourceType, properties.changeType, resourceGroup, changedBy, operation\n"
-                    "| order by operationTime desc"
-                ),
-            )
+            add("Recent resource changes (7d)", resource_changes_recent_kql(days=7))
+            add("Manual changes (last 30d) — filterable by RG", manual_changes_kql(days=30))
         if not topic or topic in ("containerchanges", "resourcecontainerchanges"):
-            add(
-                "Recent resource group changes (30d)",
-                (
-                    "resourcechanges\n"
-                    "| extend operationTime = todatetime(properties.changeAttributes.timestamp)\n"
-                    "| where operationTime > ago(30d)\n"
-                    "| extend changedBy = tostring(properties.changeAttributes.changedBy)\n"
-                    "| extend operation = tostring(properties.changeAttributes.operation)\n"
-                    "| extend resourceId = tostring(properties.targetResourceId)\n"
-                    "| extend resourceGroup = tolower(extract('/resourceGroups/([^/]+)/', 1, resourceId))\n"
-                    "// Optional: restrict to specific resource groups\n"
-                    "// | where resourceGroup in~ ('rg-a','rg-b')\n"
-                    "| where operation !in ('Microsoft.Compute/virtualMachines/restart/action', 'Microsoft.Compute/virtualMachines/start/action', 'Microsoft.Compute/virtualMachines/deallocate/action')\n"
-                    "| where changedBy contains '@'\n"
-                    "| project operationTime, resourceId, properties.targetResourceType, properties.changeType, resourceGroup, changedBy, operation\n"
-                    "| order by operationTime desc"
-                ),
-            )
+            add("Recent subscription/resource group changes (30d)", resource_container_changes_recent_kql(days=30))
         if not topic or topic in ("advisor", "recommendations"):
-            add(
-                "Advisor recommendations (all)",
-                (
-                    "advisorresources\n"
-                    "| extend category=tostring(properties.category), impact=tostring(properties.impact), problem=tostring(properties.shortDescription.problem)\n"
-                    "| project name, category, impact, problem, resourceId\n"
-                    "| order by category asc"
-                ),
-            )
+            add("Advisor recommendations (all)", advisor_recommendations_kql())
         if not topic or topic in ("health", "incidents"):
-            add(
-                "Service/Resource health advisories (recent)",
-                (
-                    "healthresources\n"
-                    "| extend status=tostring(properties.status), title=tostring(properties.title), level=tostring(properties.level), lastUpdate=todatetime(properties.lastUpdateTime)\n"
-                    "| project title, status, level, lastUpdate, subscriptionId\n"
-                    "| order by lastUpdate desc"
-                ),
-            )
+            add("Service/Resource health advisories (recent)", health_advisories_kql())
         if not topic or topic in ("policy", "compliance"):
-            add(
-                "Non-compliant policy resources",
-                (
-                    "policyresources\n"
-                    "| extend complianceState=tostring(properties.complianceState)\n"
-                    "| where complianceState =~ 'NonCompliant'\n"
-                    "| project policyAssignmentName=tostring(properties.policyAssignmentName), policyDefinitionName=tostring(properties.policyDefinitionName), complianceState, resourceId"
-                ),
-            )
+            add("Non-compliant policy resources", policy_noncompliant_kql())
 
         if not examples:
             examples = ["No examples matched the topic filter."]
@@ -510,11 +519,7 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
                 rows.append(f"- {tname}: 0 (no subscriptions)")
                 continue
 
-            kql = (
-                "resources\n"
-                "| where type =~ 'microsoft.compute/virtualmachines'\n"
-                "| summarize VMCount = count()"
-            )
+            kql = vm_count_kql()
             if try_all and mg and not subs:
                 result = execute_kql(cred, None, kql, top=1, management_groups=[mg])
             else:
@@ -550,12 +555,7 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
         total_count = len(subs)
         scope_line = ""
         try:
-            kql = (
-                "resourcecontainers\n"
-                "| where type =~ 'microsoft.resources/subscriptions'\n"
-                "| project name, subscriptionId\n"
-                "| order by name asc"
-            )
+            kql = list_subscriptions_kql()
             # If a management group is configured, prefer listing by MG to include all contained subscriptions
             if mg:
                 res = execute_kql(cred, None, kql, top=1000, management_groups=[mg])
@@ -601,12 +601,7 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
         disc_preview = ", ".join(discovered[:5]) + (" ..." if disc_count > 5 else "") if discovered else "(none)"
 
         # ARG via management group
-        kql = (
-            "resourcecontainers\n"
-            "| where type =~ 'microsoft.resources/subscriptions'\n"
-            "| project name, subscriptionId\n"
-            "| order by name asc"
-        )
+        kql = list_subscriptions_kql()
         mg_lines: List[str] = []
         mg_count = 0
         if mg:

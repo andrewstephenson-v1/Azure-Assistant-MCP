@@ -81,6 +81,9 @@ Tools
 - `run-arg-kql`:
   - Input: `{ "kql_query": string, "tenant_name?": string, "subscription_ids?": string[], "use_all_subscriptions?": boolean, "top?": integer }`
   - Executes provided KQL using Scoping Rules. Adds `Rows`, `Tenant`, and the scope line to the header.
+- `run-kql-template`:
+  - Input: `{ "template_name": string, "params?": object, "tenant_name?": string, "subscription_ids?": string[], "use_all_subscriptions?": boolean, "top?": integer }`
+  - Loads `src/azure_assistant_mcp/kql/<template_name>.md` (fenced kql) or `.kql`, applies simple `{{key}}` replacements from `params`, and executes with Scoping Rules.
 - `list-subscriptions`:
   - Input: `{ "tenant_name?": string }`
   - Lists subscriptions. Uses ARM enumeration when possible, enriches with ARG; prefers MG scope if configured to return a complete list.
@@ -98,6 +101,23 @@ Tools
 - `arg-examples`:
   - Input: `{ "topic?": string }` where topic can be `subscriptions`, `resourcegroups`, `changes`, `containerchanges`, `advisor`, `health`, or `policy`.
   - Returns sample KQL snippets for common scenarios across the ARG tables.
+
+KQL Templates (customize queries)
+---------------------------------
+- You can edit the KQL used by built-in tools and examples without touching Python code.
+- Templates live in `src/azure_assistant_mcp/kql/` as `.md` files with a fenced ```kql block (or plain `.kql` files).
+- At runtime, the server loads these templates. There is no fallback: if a required template is missing, the server raises an error so you can fix it.
+- Override the template directory by setting `AZURE_ASSISTANT_KQL_PATH` to another folder.
+- Examples:
+  - `list_subscriptions.md`
+  - `list_resource_groups.md`
+  - `untagged_resource_groups.md`
+  - `manual_changes.md`
+  - `resource_changes_recent.md`
+  - `stopped_vms.md`
+  - `generic_list_resources.md`
+  - Create your own, e.g. `kubernetes_inventory.md`, then run with: `run-kql-template { "template_name": "kubernetes_inventory", "params": { ... } }`.
+
 
 Usage Examples
 --------------
