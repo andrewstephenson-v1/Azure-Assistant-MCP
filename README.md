@@ -150,5 +150,5 @@ Commercial use & sponsorship
 - Enterprise users are encouraged to attribute the project in documentation or about pages.
 - If your organization benefits from this project, please consider sponsorship or a commercial support agreement.
 - Options:
-  - GitHub Sponsors (`.github/FUNDING.yml`).
   - Commercial support/license inquiries: open an issue or contact the maintainer.
+  - [!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/iOSDevil)
