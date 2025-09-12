@@ -75,6 +75,9 @@ Tools
 - `ask-azure`:
   - Input: `{ "question": string, "tenant_name?": string, "subscription_ids?": string[], "use_all_subscriptions?": boolean, "auto_execute?": boolean }`
   - Generates KQL for your question. If `auto_execute` is true (default), executes it using Scoping Rules. If `tenant_name` is omitted, the server heuristically infers it from text (matches names and initialisms).
+- `list-tenants`:
+  - Input: `{}`
+  - Lists configured tenants from `azure-config.json` with their IDs, optional `management_group_id`, and `default_subscription_id` to help you pick scope and SPN.
 - `run-arg-kql`:
   - Input: `{ "kql_query": string, "tenant_name?": string, "subscription_ids?": string[], "use_all_subscriptions?": boolean, "top?": integer }`
   - Executes provided KQL using Scoping Rules. Adds `Rows`, `Tenant`, and the scope line to the header.
@@ -106,7 +109,7 @@ Usage Examples
   - Input: `{ "tenant_name": "Contoso", "question": "How many virtual machines exist?" }`
 - Run KQL directly across all subs at MG scope:
   - Tool: `run-arg-kql`
-  - Input: `{ "tenant_name": "Contoso", "kql_query": "resourcecontainers | where type == 'microsoft.resources/subscriptions' | project name, subscriptionId | order by name asc" }`
+  - Input: `{ "tenant_name": "Contoso", "kql_query": "resourcecontainers | where type =~ 'microsoft.resources/subscriptions' | project name, subscriptionId | order by name asc" }`
 
 Security
 --------

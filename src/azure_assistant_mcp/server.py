@@ -38,6 +38,11 @@ def _enumerate_subscriptions_for_credential(credential) -> List[str]:
         from azure.mgmt.subscription import SubscriptionClient  # type: ignore
     except Exception:
         return []
+    try:
+        client = SubscriptionClient(credential=credential)
+        return [s.subscription_id for s in client.subscriptions.list()]
+    except Exception:
+        return []
 
 
 def _normalize(s: str) -> str:
@@ -90,6 +95,15 @@ async def list_tools() -> List[types.Tool]:
                     "auto_execute": {"type": "boolean", "description": "Execute the generated KQL automatically (default: true)", "default": True}
                 },
                 "required": ["question"],
+            },
+        ),
+        types.Tool(
+            name="list-tenants",
+            description="List configured tenants from azure-config.json, including optional management group and default subscription info.",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": [],
             },
         ),
         types.Tool(
@@ -207,6 +221,21 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
 
     arguments = arguments or {}
 
+    if name == "list-tenants":
+        tenants = AZURE_CONFIG.get_tenants()
+        if not tenants:
+            return [types.TextContent(type="text", text="No tenants configured.")]
+        lines = [
+            "Configured tenants:",
+        ]
+        for t in tenants:
+            name = t.get("name") or t.get("id") or "(unnamed)"
+            tid = t.get("id") or "(no id)"
+            mg = t.get("management_group_id") or t.get("managementGroupId") or "(none)"
+            default_sub = t.get("default_subscription_id") or "(none)"
+            lines.append(f"- {name} ({tid}) | management_group_id={mg} | default_subscription_id={default_sub}")
+        return [types.TextContent(type="text", text="\n".join(lines))]
+
     if name == "run-arg-kql":
         tenant_name = arguments.get("tenant_name")
         subs = arguments.get("subscription_ids")
@@ -288,7 +317,7 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
                 "List subscriptions",
                 (
                     "resourcecontainers\n"
-                    "| where type == 'microsoft.resources/subscriptions'\n"
+                    "| where type =~ 'microsoft.resources/subscriptions'\n"
                     "| project name, subscriptionId\n"
                     "| order by name asc"
                 ),
@@ -298,30 +327,58 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
                 "Resource groups without tags",
                 (
                     "resourcecontainers\n"
-                    "| where type == 'microsoft.resources/subscriptions/resourcegroups'\n"
+                    "| where type =~ 'microsoft.resources/subscriptions/resourcegroups'\n"
                     "| where isnull(tags) or bag_length(tags) == 0\n"
                     "| project name, subscriptionId, location\n"
                     "| order by name asc"
                 ),
             )
+            add(
+                "List resource groups",
+                (
+                    "resourcecontainers\n"
+                    "| where type =~ 'microsoft.resources/subscriptions/resourcegroups'\n"
+                    "| project name, subscriptionId, location\n"
+                    "| order by name asc\n"
+                    "| limit 50"
+                ),
+            )
         if not topic or topic in ("changes", "resourcechanges"):
             add(
-                "Recent resource changes (7d)",
+                "Manual changes (last 30d) — filterable by RG",
                 (
                     "resourcechanges\n"
-                    "| where changeTime >= ago(7d)\n"
-                    "| project changeTime, changeType, operationName, targetResourceId\n"
-                    "| order by changeTime desc"
+                    "| extend operationTime = todatetime(properties.changeAttributes.timestamp)\n"
+                    "| where operationTime > ago(30d)\n"
+                    "| extend changedBy = tostring(properties.changeAttributes.changedBy)\n"
+                    "| extend operation = tostring(properties.changeAttributes.operation)\n"
+                    "| extend resourceId = tostring(properties.targetResourceId)\n"
+                    "| extend resourceGroup = tolower(extract('/resourceGroups/([^/]+)/', 1, resourceId))\n"
+                    "// Optional: restrict to specific resource groups\n"
+                    "// | where resourceGroup in~ ('rg-a','rg-b')\n"
+                    "| where operation !in ('Microsoft.Compute/virtualMachines/restart/action', 'Microsoft.Compute/virtualMachines/start/action', 'Microsoft.Compute/virtualMachines/deallocate/action')\n"
+                    "| where changedBy contains '@'\n"
+                    "| project operationTime, resourceId, properties.targetResourceType, properties.changeType, resourceGroup, changedBy, operation\n"
+                    "| order by operationTime desc"
                 ),
             )
         if not topic or topic in ("containerchanges", "resourcecontainerchanges"):
             add(
-                "Recent subscription/resource group changes (30d)",
+                "Recent resource group changes (30d)",
                 (
-                    "resourcecontainerchanges\n"
-                    "| where changeTime >= ago(30d)\n"
-                    "| project changeTime, changeType, operationName, targetResourceId\n"
-                    "| order by changeTime desc"
+                    "resourcechanges\n"
+                    "| extend operationTime = todatetime(properties.changeAttributes.timestamp)\n"
+                    "| where operationTime > ago(30d)\n"
+                    "| extend changedBy = tostring(properties.changeAttributes.changedBy)\n"
+                    "| extend operation = tostring(properties.changeAttributes.operation)\n"
+                    "| extend resourceId = tostring(properties.targetResourceId)\n"
+                    "| extend resourceGroup = tolower(extract('/resourceGroups/([^/]+)/', 1, resourceId))\n"
+                    "// Optional: restrict to specific resource groups\n"
+                    "// | where resourceGroup in~ ('rg-a','rg-b')\n"
+                    "| where operation !in ('Microsoft.Compute/virtualMachines/restart/action', 'Microsoft.Compute/virtualMachines/start/action', 'Microsoft.Compute/virtualMachines/deallocate/action')\n"
+                    "| where changedBy contains '@'\n"
+                    "| project operationTime, resourceId, properties.targetResourceType, properties.changeType, resourceGroup, changedBy, operation\n"
+                    "| order by operationTime desc"
                 ),
             )
         if not topic or topic in ("advisor", "recommendations"):
@@ -495,7 +552,7 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
         try:
             kql = (
                 "resourcecontainers\n"
-                "| where type == 'microsoft.resources/subscriptions'\n"
+                "| where type =~ 'microsoft.resources/subscriptions'\n"
                 "| project name, subscriptionId\n"
                 "| order by name asc"
             )
@@ -546,7 +603,7 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
         # ARG via management group
         kql = (
             "resourcecontainers\n"
-            "| where type == 'microsoft.resources/subscriptions'\n"
+            "| where type =~ 'microsoft.resources/subscriptions'\n"
             "| project name, subscriptionId\n"
             "| order by name asc"
         )

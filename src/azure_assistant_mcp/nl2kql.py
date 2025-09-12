@@ -28,7 +28,7 @@ def generate_kql(question: str) -> Tuple[str, Dict[str, str]]:
         meta["intent"] = "list_subscriptions"
         kql = (
             "resourcecontainers\n"
-            "| where type == 'microsoft.resources/subscriptions'\n"
+            "| where type =~ 'microsoft.resources/subscriptions'\n"
             "| project name, subscriptionId\n"
             "| order by name asc"
         )
@@ -39,10 +39,22 @@ def generate_kql(question: str) -> Tuple[str, Dict[str, str]]:
         meta["intent"] = "untagged_resource_groups"
         kql = (
             "resourcecontainers\n"
-            "| where type == 'microsoft.resources/subscriptions/resourcegroups'\n"
+            "| where type =~ 'microsoft.resources/subscriptions/resourcegroups'\n"
             "| where isnull(tags) or bag_length(tags) == 0\n"
             "| project name, subscriptionId, location\n"
             "| order by name asc"
+        )
+        return kql, meta
+
+    # Generic resource group listing
+    if ("resource group" in q or "resource groups" in q) and ("list" in q or "show" in q or "all" in q or "any" in q or "find" in q):
+        meta["intent"] = "list_resource_groups"
+        kql = (
+            "resourcecontainers\n"
+            "| where type =~ 'microsoft.resources/subscriptions/resourcegroups'\n"
+            "| project name, subscriptionId, location\n"
+            "| order by name asc\n"
+            "| limit 50"
         )
         return kql, meta
 
@@ -79,13 +91,34 @@ def generate_kql(question: str) -> Tuple[str, Dict[str, str]]:
         )
         return kql, meta
 
+    # Manual changes last 30 days (resourcechanges)
+    if ("manual" in q and "change" in q) and ("30" in q or "30d" in q or "last 30" in q or "month" in q):
+        meta["intent"] = "manual_changes_30d"
+        kql = (
+            "resourcechanges\n"
+            "| extend operationTime = todatetime(properties.changeAttributes.timestamp)\n"
+            "| where operationTime > ago(30d)\n"
+            "| extend changedBy = tostring(properties.changeAttributes.changedBy)\n"
+            "| extend operation = tostring(properties.changeAttributes.operation)\n"
+            "| extend resourceId = tostring(properties.targetResourceId)\n"
+            "| extend resourceGroup = tolower(extract('/resourceGroups/([^/]+)/', 1, resourceId))\n"
+            "// Optional: restrict to specific resource groups\n"
+            "// | where resourceGroup in~ ('rg-a','rg-b')\n"
+            "| where operation !in ('Microsoft.Compute/virtualMachines/restart/action', 'Microsoft.Compute/virtualMachines/start/action', 'Microsoft.Compute/virtualMachines/deallocate/action')\n"
+            "| where changedBy contains '@'\n"
+            "| project operationTime, resourceId, properties.targetResourceType, properties.changeType, resourceGroup, changedBy, operation\n"
+            "| order by operationTime desc"
+        )
+        return kql, meta
+
     # Recent changes (resource level)
     if ("change" in q or "changed" in q or "changes" in q) and not ("resource group" in q):
         meta["intent"] = "resource_changes_recent"
         kql = (
             "resourcechanges\n"
-            "| where changeTime >= ago(7d)\n"
-            "| project changeTime, changeType, operationName, targetResourceId\n"
+            "| extend operationTime = todatetime(properties.changeAttributes.timestamp)\n"
+            "| where operationTime > ago(30d)\n"
+            "| project operationTime, changeType, operationName, targetResourceId\n"
             "| order by changeTime desc\n"
         )
         return kql, meta
@@ -95,8 +128,9 @@ def generate_kql(question: str) -> Tuple[str, Dict[str, str]]:
         meta["intent"] = "resource_container_changes_recent"
         kql = (
             "resourcecontainerchanges\n"
-            "| where changeTime >= ago(30d)\n"
-            "| project changeTime, changeType, operationName, targetResourceId\n"
+            "| extend operationTime = todatetime(properties.changeAttributes.timestamp)\n"
+            "| where operationTime > ago(30d)\n"
+            "| project operationTime, changeType, operationName, targetResourceId\n"
             "| order by changeTime desc\n"
         )
         return kql, meta
