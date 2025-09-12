@@ -88,6 +88,14 @@ Tools
   - Input: `{ "tenant_name?": string }`
   - Prints config path, resolved tenant, normalized MG id, ARM enumeration sample and count, ARG MG coverage sample and count, and the default scoping decision.
 
+- `arg-tables`:
+  - Input: `{}`
+  - Prints an overview of common Azure Resource Graph tables (resourcecontainers, resources, resourcechanges, advisorresources, healthresources, policyresources) with purposes and typical use cases.
+
+- `arg-examples`:
+  - Input: `{ "topic?": string }` where topic can be `subscriptions`, `resourcegroups`, `changes`, `containerchanges`, `advisor`, `health`, or `policy`.
+  - Returns sample KQL snippets for common scenarios across the ARG tables.
+
 Usage Examples
 --------------
 - List subscriptions in a tenant by MG:
