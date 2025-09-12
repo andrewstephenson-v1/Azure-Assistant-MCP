@@ -23,6 +23,84 @@ def generate_kql(question: str) -> Tuple[str, Dict[str, str]]:
         )
         return kql, meta
 
+    # Subscriptions list
+    if ("subscription" in q) and ("list" in q or "all" in q or "show" in q):
+        meta["intent"] = "list_subscriptions"
+        kql = (
+            "resourcecontainers\n"
+            "| where type == 'microsoft.resources/subscriptions'\n"
+            "| project name, subscriptionId\n"
+            "| order by name asc"
+        )
+        return kql, meta
+
+    # Resource groups without tags
+    if ("resource group" in q or "resource groups" in q) and ("without tag" in q or "no tag" in q or "untagged" in q):
+        meta["intent"] = "untagged_resource_groups"
+        kql = (
+            "resourcecontainers\n"
+            "| where type == 'microsoft.resources/subscriptions/resourcegroups'\n"
+            "| where isnull(tags) or bag_length(tags) == 0\n"
+            "| project name, subscriptionId, location\n"
+            "| order by name asc"
+        )
+        return kql, meta
+
+    # Advisor recommendations
+    if ("advisor" in q or "recommendation" in q):
+        meta["intent"] = "advisor_recommendations"
+        kql = (
+            "advisorresources\n"
+            "| extend category=tostring(properties.category), impact=tostring(properties.impact), problem=tostring(properties.shortDescription.problem)\n"
+            "| project name, category, impact, problem, resourceId\n"
+            "| order by category asc"
+        )
+        return kql, meta
+
+    # Policy non-compliance
+    if ("policy" in q) and ("non-compliant" in q or "noncompliant" in q or "non compliant" in q or "compliance" in q):
+        meta["intent"] = "policy_non_compliance"
+        kql = (
+            "policyresources\n"
+            "| extend complianceState=tostring(properties.complianceState)\n"
+            "| where complianceState =~ 'NonCompliant'\n"
+            "| project policyAssignmentName=tostring(properties.policyAssignmentName), policyDefinitionName=tostring(properties.policyDefinitionName), complianceState, resourceId\n"
+        )
+        return kql, meta
+
+    # Health incidents/advisories
+    if ("health" in q or "incident" in q or "advisories" in q or "advisory" in q):
+        meta["intent"] = "service_health"
+        kql = (
+            "healthresources\n"
+            "| extend status=tostring(properties.status), title=tostring(properties.title), level=tostring(properties.level), lastUpdate=todatetime(properties.lastUpdateTime)\n"
+            "| project title, status, level, lastUpdate, subscriptionId\n"
+            "| order by lastUpdate desc"
+        )
+        return kql, meta
+
+    # Recent changes (resource level)
+    if ("change" in q or "changed" in q or "changes" in q) and not ("resource group" in q):
+        meta["intent"] = "resource_changes_recent"
+        kql = (
+            "resourcechanges\n"
+            "| where changeTime >= ago(7d)\n"
+            "| project changeTime, changeType, operationName, targetResourceId\n"
+            "| order by changeTime desc\n"
+        )
+        return kql, meta
+
+    # Recent changes (resource group / subscription level)
+    if ("change" in q or "changed" in q or "changes" in q) and ("resource group" in q or "subscription" in q):
+        meta["intent"] = "resource_container_changes_recent"
+        kql = (
+            "resourcecontainerchanges\n"
+            "| where changeTime >= ago(30d)\n"
+            "| project changeTime, changeType, operationName, targetResourceId\n"
+            "| order by changeTime desc\n"
+        )
+        return kql, meta
+
     if ("public ip" in q or "internet" in q) and ("exposed" in q or "open" in q):
         meta["intent"] = "public_ips"
         kql = (

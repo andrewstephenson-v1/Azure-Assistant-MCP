@@ -130,6 +130,26 @@ async def list_tools() -> List[types.Tool]:
                 "required": [],
             },
         ),
+        types.Tool(
+            name="arg-tables",
+            description="Overview of common Azure Resource Graph tables, their purpose, and typical use cases.",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+                "required": [],
+            },
+        ),
+        types.Tool(
+            name="arg-examples",
+            description="Sample KQL snippets for common scenarios across ARG tables.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "Optional topic filter, e.g., 'subscriptions', 'policy', 'advisor', 'health', 'changes', 'resourcegroups'"}
+                },
+                "required": [],
+            },
+        ),
     ]
     # Add diagnostics when debug is enabled in azure-config.json
     try:
@@ -242,6 +262,103 @@ async def call_tool(name: str, arguments: Dict[str, Any] | None) -> List[types.T
             result["query"][:1000],
         ]
         return [types.TextContent(type="text", text="\n".join(body))]
+
+    if name == "arg-tables":
+        overview = [
+            "Azure Resource Graph Tables",
+            "",
+            "resourcecontainers: Subscription and resource group metadata. Inventory by scope: list subs/rgroups, tags, locations.",
+            "resourcecontainerchanges: Historical changes at subscription/resource group level. Auditing additions/deletions/updates.",
+            "resources: All deployed Azure resources. Core inventory: counts, types, locations, tags, SKUs.",
+            "resourcechanges: Historical changes at resource level. Troubleshoot drift and unexpected modifications.",
+            "advisorresources: Azure Advisor recommendations. Cost, performance, HA, security best practices.",
+            "healthresources: Service/Resource Health events. Outages, degraded services, maintenance impacts.",
+            "policyresources: Azure Policy compliance state. Non-compliant resources and policy details.",
+        ]
+        return [types.TextContent(type="text", text="\n".join(overview))]
+
+    if name == "arg-examples":
+        topic = (arguments or {}).get("topic", "").strip().lower()
+        examples: List[str] = []
+        def add(title: str, kql: str) -> None:
+            examples.extend([title, "KQL:", kql, ""])  # blank line after each
+
+        if not topic or topic in ("subscriptions", "subs"):
+            add(
+                "List subscriptions",
+                (
+                    "resourcecontainers\n"
+                    "| where type == 'microsoft.resources/subscriptions'\n"
+                    "| project name, subscriptionId\n"
+                    "| order by name asc"
+                ),
+            )
+        if not topic or topic in ("resourcegroups", "resource groups", "rg", "tags"):
+            add(
+                "Resource groups without tags",
+                (
+                    "resourcecontainers\n"
+                    "| where type == 'microsoft.resources/subscriptions/resourcegroups'\n"
+                    "| where isnull(tags) or bag_length(tags) == 0\n"
+                    "| project name, subscriptionId, location\n"
+                    "| order by name asc"
+                ),
+            )
+        if not topic or topic in ("changes", "resourcechanges"):
+            add(
+                "Recent resource changes (7d)",
+                (
+                    "resourcechanges\n"
+                    "| where changeTime >= ago(7d)\n"
+                    "| project changeTime, changeType, operationName, targetResourceId\n"
+                    "| order by changeTime desc"
+                ),
+            )
+        if not topic or topic in ("containerchanges", "resourcecontainerchanges"):
+            add(
+                "Recent subscription/resource group changes (30d)",
+                (
+                    "resourcecontainerchanges\n"
+                    "| where changeTime >= ago(30d)\n"
+                    "| project changeTime, changeType, operationName, targetResourceId\n"
+                    "| order by changeTime desc"
+                ),
+            )
+        if not topic or topic in ("advisor", "recommendations"):
+            add(
+                "Advisor recommendations (all)",
+                (
+                    "advisorresources\n"
+                    "| extend category=tostring(properties.category), impact=tostring(properties.impact), problem=tostring(properties.shortDescription.problem)\n"
+                    "| project name, category, impact, problem, resourceId\n"
+                    "| order by category asc"
+                ),
+            )
+        if not topic or topic in ("health", "incidents"):
+            add(
+                "Service/Resource health advisories (recent)",
+                (
+                    "healthresources\n"
+                    "| extend status=tostring(properties.status), title=tostring(properties.title), level=tostring(properties.level), lastUpdate=todatetime(properties.lastUpdateTime)\n"
+                    "| project title, status, level, lastUpdate, subscriptionId\n"
+                    "| order by lastUpdate desc"
+                ),
+            )
+        if not topic or topic in ("policy", "compliance"):
+            add(
+                "Non-compliant policy resources",
+                (
+                    "policyresources\n"
+                    "| extend complianceState=tostring(properties.complianceState)\n"
+                    "| where complianceState =~ 'NonCompliant'\n"
+                    "| project policyAssignmentName=tostring(properties.policyAssignmentName), policyDefinitionName=tostring(properties.policyDefinitionName), complianceState, resourceId"
+                ),
+            )
+
+        if not examples:
+            examples = ["No examples matched the topic filter."]
+        header = ["ARG Examples", "", f"Topic filter: {topic or '(none)'}", ""]
+        return [types.TextContent(type="text", text="\n".join(header + examples))]
 
     if name == "ask-azure":
         tenant_name = arguments.get("tenant_name")
