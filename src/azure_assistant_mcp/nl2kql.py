@@ -28,7 +28,7 @@ def generate_kql(question: str) -> Tuple[str, Dict[str, str]]:
         meta["intent"] = "list_subscriptions"
         kql = (
             "resourcecontainers\n"
-            "| where type == 'microsoft.resources/subscriptions'\n"
+            "| where type =~ 'microsoft.resources/subscriptions'\n"
             "| project name, subscriptionId\n"
             "| order by name asc"
         )
@@ -39,10 +39,22 @@ def generate_kql(question: str) -> Tuple[str, Dict[str, str]]:
         meta["intent"] = "untagged_resource_groups"
         kql = (
             "resourcecontainers\n"
-            "| where type == 'microsoft.resources/subscriptions/resourcegroups'\n"
+            "| where type =~ 'microsoft.resources/subscriptions/resourcegroups'\n"
             "| where isnull(tags) or bag_length(tags) == 0\n"
             "| project name, subscriptionId, location\n"
             "| order by name asc"
+        )
+        return kql, meta
+
+    # Generic resource group listing
+    if ("resource group" in q or "resource groups" in q) and ("list" in q or "show" in q or "all" in q or "any" in q or "find" in q):
+        meta["intent"] = "list_resource_groups"
+        kql = (
+            "resourcecontainers\n"
+            "| where type =~ 'microsoft.resources/subscriptions/resourcegroups'\n"
+            "| project name, subscriptionId, location\n"
+            "| order by name asc\n"
+            "| limit 50"
         )
         return kql, meta
 
