@@ -3,9 +3,13 @@ Azure-Assistant-MCP
 
 Minimal, fast MCP server for exploring Azure using Azure Resource Graph (ARG). It generates and runs KQL to answer questions about your Azure environment(s), with clear, explicit scoping and optional management group coverage.
 
+<a href="https://glama.ai/mcp/servers/@andrewstephenson-v1/Azure-Assistant-MCP">
+  <img width="380" height="200" src="https://glama.ai/mcp/servers/@andrewstephenson-v1/Azure-Assistant-MCP/badge" alt="Azure Assistant MCP server" />
+</a>
+
 Disclaimer
 ----------
-Use this project at your own risk. It is provided "as is" without warranties or guarantees of any kind. You are solely responsible for how you use it, including configuration, access control, and compliance with your organization’s policies. The author and contributors are not liable for any damages, data loss, security incidents, costs, or policy violations that result from using this software. No employer or organization is implied to endorse or support this project.
+Use this project at your own risk. It is provided "as is" without warranties or guarantees of any kind. You are solely responsible for how you use it, including configuration, access control, and compliance with your organization's policies. The author and contributors are not liable for any damages, data loss, security incidents, costs, or policy violations that result from using this software. No employer or organization is implied to endorse or support this project.
 
 Why this exists
 ---------------
@@ -47,7 +51,7 @@ Install
 Configuration
 -------------
 - Place your secrets in `azure-config.json` (ignored by git). See `azure-config-example.json` for structure.
-- The launch script exports `AZURE_ASSISTANT_CONFIG` to the repo’s `azure-config.json` to avoid accidental cross‑repo configs.
+- The launch script exports `AZURE_ASSISTANT_CONFIG` to the repo's `azure-config.json` to avoid accidental cross‑repo configs.
 - You can also point to a custom location via `AZURE_ASSISTANT_CONFIG`.
 
 Schema
